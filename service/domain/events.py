@@ -1,5 +1,6 @@
 """Attribute feedback and report bounded samples by publication epoch."""
 from ..errors import ServiceError
+from . import editions
 from .editions import identifier, integer
 
 
@@ -61,6 +62,69 @@ def rate(counts, labels, prior_good, prior_bad):
     return (successes + prior_good) / (successes + losses + prior_good + prior_bad)
 
 
+def first_receipts(db, scope, epoch, at):
+    """Return each reader's earliest exposed card within one experiment.
+
+    Readers are identified by the subject recorded with the receipt.  Rows
+    written before reader identity was retained fall back to the receipt name,
+    which is still one distinct first visit per receipt.  The earliest card is
+    the one with the smallest issue time; ties are broken by insertion order
+    (``seq``).  A card whose feedback was received after ``at`` is reported
+    without a label, exactly as the operator would have seen it at that time.
+    """
+    rows = db.execute('''SELECT f.reader,f.receipt,f.segment,f.at,f.seq,o.label,o.received
+        FROM (
+            SELECT coalesce(r.subject, r.receipt) AS reader, r.receipt, r.segment,
+                   r.at, r.seq,
+                   row_number() OVER (PARTITION BY coalesce(r.subject, r.receipt)
+                                      ORDER BY r.at, r.seq) AS position
+            FROM dispatch_receipt r
+            WHERE r.scope=? AND r.epoch=? AND r.at<=? AND r.item IS NOT NULL
+        ) f LEFT JOIN outcome o ON o.receipt=f.receipt AND o.received<=?
+        WHERE f.position=1 ORDER BY f.at, f.seq''', (scope, epoch, at, at))
+    return {row['reader']: dict(row) for row in rows}
+
+
+def first_visit_state(card, labels):
+    if card['label'] is None:
+        return 'pending'
+    return 'located' if card['label'] == labels[0] else 'not_located'
+
+
+def first_visit_counts(cards, labels):
+    counts = {'readers': 0, 'located': 0, 'not_located': 0, 'pending': 0}
+    items = {}
+    for reader in sorted(cards):
+        card = cards[reader]
+        state = first_visit_state(card, labels)
+        counts['readers'] += 1
+        counts[state] += 1
+        item = items.setdefault(card['segment'], {'key': card['segment'], 'readers': 0, 'located': 0,
+                                                  'not_located': 0, 'pending': 0,
+                                                  'counts': {name: 0 for name in labels}})
+        item['readers'] += 1
+        item[state] += 1
+        if card['label'] is not None:
+            item['counts'][card['label']] += 1
+    return counts, [items[key] for key in sorted(items)]
+
+
+def first_visit_summary(db, data, policy):
+    """Headcount of distinct readers and how many found a seat on their first card."""
+    scope = identifier(data['scope'], 'scope')
+    at = integer(data['at'], 'at')
+    if 'epoch' in data:
+        epoch = integer(data['epoch'], 'epoch', 1)
+        if db.execute('SELECT 1 FROM transition WHERE epoch=?', (epoch,)).fetchone() is None:
+            raise ServiceError(404, 'unknown_epoch', 'The requested publication epoch has not existed')
+    else:
+        epoch = editions.active(db)['epoch']
+    cards = first_receipts(db, scope, epoch, at)
+    counts, items = first_visit_counts(cards, policy.LABELS)
+    return {'scope': scope, 'epoch': epoch, 'as_of': at, **counts,
+            'first_visits': {**counts, 'items': items}}
+
+
 def summary(db, data, policy):
     scope = identifier(data['scope'], 'scope')
     at = integer(data['at'], 'at')
@@ -74,7 +138,13 @@ def summary(db, data, policy):
         pending = buckets.get('pending', 0)
         totals.append({'key': key, 'labeled': sum(labels.values()), 'pending': pending,
                        'counts': labels, 'segments': row['segments']})
-    return {'scope': scope, 'epoch': epoch, 'totals': totals}
+    # Cards and first visits differ once a reader comes back for another card.
+    # The operator needs the headcount, not the card count, to know how many
+    # readers found a seat on their first prompt.
+    cards = first_receipts(db, scope, epoch, at)
+    counts, items = first_visit_counts(cards, policy.LABELS)
+    return {'scope': scope, 'epoch': epoch, 'as_of': at, **counts,
+            'totals': totals, 'first_visits': {**counts, 'items': items}}
 
 
 def sample(db, data, policy):

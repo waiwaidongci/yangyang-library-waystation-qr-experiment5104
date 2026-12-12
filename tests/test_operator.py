@@ -15,7 +15,7 @@ class OperatorSetup:
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.database = Path(directory.name) / 'online.db'
-        self.app = Application(self.database, workflow.configure, workflow.ACTIONS, workflow.REPLAY_ACTIONS)
+        self.app = Application(self.database, workflow.configure, workflow.ACTIONS, workflow.REPLAY_ACTIONS, readers=workflow.READ_ACTIONS)
         fixtures = json.loads((FIXTURE_DIRECTORY / 'operator-inputs.json').read_text())
         self.stage, self.request, self.frames = fixtures['edition'], fixtures['request'], fixtures['observations']
         self.base, self.alternate = (item['key'] for item in self.stage['entries'] if item.get('label'))
@@ -54,7 +54,7 @@ class OperatorTests(OperatorSetup, unittest.TestCase):
         self.prepare()
         self.feed()
         issued = self.invoke('decide', self.request)
-        self.app = Application(self.database, workflow.configure, workflow.ACTIONS, workflow.REPLAY_ACTIONS)
+        self.app = Application(self.database, workflow.configure, workflow.ACTIONS, workflow.REPLAY_ACTIONS, readers=workflow.READ_ACTIONS)
         review = self.invoke('read-decision-receipt', {'receipt': self.request['receipt']})
         actual = review['receipt']
         self.assertTrue(review['is_active_epoch'])

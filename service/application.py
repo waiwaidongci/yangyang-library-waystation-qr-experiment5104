@@ -13,10 +13,16 @@ Action = Callable[[sqlite3.Connection, dict], dict]
 
 
 class Application:
-    def __init__(self, path, configure, actions: Mapping[str, Action], replay_actions=None):
+    def __init__(self, path, configure, actions: Mapping[str, Action], replay_actions=None,
+                 readers=None):
         self.storage = Storage(path, configure)
         self.actions = dict(actions)
         self.replay_actions = set(self.actions if replay_actions is None else replay_actions)
+        # Read-only actions answer from the WAL snapshot without taking the
+        # single writer reservation, and they do not append a mutation audit
+        # row.  Concurrent headcount queries therefore stay responsive while a
+        # copy submission is in flight.
+        self.readers = set() if readers is None else set(readers) & set(self.actions)
 
     def dispatch(self, action, data, request_id=None):
         operation = self.actions.get(action)
@@ -24,12 +30,14 @@ class Application:
             raise ServiceError(404, "unknown_action", f"No action named {action}")
         if request_id is not None and not REQUEST_ID.fullmatch(request_id):
             raise ServiceError(400, "invalid_request_id", "Use 1–128 identifier characters")
-        if action not in self.replay_actions:
+        reader = action in self.readers
+        if action not in self.replay_actions or reader:
             request_id = None  # Recheck volatile state and permission changes.
         digest = payload_hash(data)
         with self.storage.connection() as db:
             try:
-                with self.storage.transaction(db):
+                begin = self.storage.read_transaction if reader else self.storage.transaction
+                with begin(db):
                     if request_id is not None:
                         previous = db.execute(
                             "SELECT action, digest, response FROM service_receipt WHERE request_id=?",
@@ -43,8 +51,9 @@ class Application:
                     if not isinstance(result, dict):
                         raise TypeError(f"Action {action} returned a non-object result")
                     serialized = encode(result)
-                    db.execute("INSERT INTO service_audit(action,digest) VALUES(?,?)",
-                               (action, digest))
+                    if not reader:
+                        db.execute("INSERT INTO service_audit(action,digest) VALUES(?,?)",
+                                   (action, digest))
                     if request_id is not None:
                         db.execute(
                             "INSERT INTO service_receipt(request_id,action,digest,response) VALUES(?,?,?,?)",

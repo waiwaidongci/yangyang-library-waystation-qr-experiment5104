@@ -55,6 +55,19 @@ class Storage:
             db.rollback()
             raise
 
+    @staticmethod
+    @contextmanager
+    def read_transaction(db):
+        # WAL readers take no write reservation, so headcount queries keep
+        # answering while another request is mid-submission.
+        db.execute("BEGIN")
+        try:
+            yield
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+
     def ready(self):
         with self.connection() as db:
             return (db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"

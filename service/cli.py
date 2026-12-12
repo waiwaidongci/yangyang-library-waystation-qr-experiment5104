@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import sys
 
-from .application import Application
 from .codec import MAX_BODY, decode, encode
 from .domain import workflow
 from .errors import ServiceError
@@ -63,8 +62,7 @@ def main(argv=None):
         elif args.command in {"snapshot", "inspect-snapshot"}:
             result = maintenance.execute(args)
         else:
-            app = Application(args.db, workflow.configure, workflow.ACTIONS,
-                              getattr(workflow, "REPLAY_ACTIONS", ()))
+            app = workflow.build(args.db)
             match args.command:
                 case "serve":
                     serve(app, args.host, args.port)

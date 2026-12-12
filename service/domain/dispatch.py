@@ -10,8 +10,16 @@ def configure(db):
     db.execute('''CREATE TABLE IF NOT EXISTS dispatch_receipt(
         seq INTEGER PRIMARY KEY, receipt TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
         segment TEXT NOT NULL, epoch INTEGER NOT NULL REFERENCES transition(epoch),
-        at INTEGER NOT NULL, item TEXT, request_hash TEXT NOT NULL, result TEXT NOT NULL
+        at INTEGER NOT NULL, item TEXT, request_hash TEXT NOT NULL, result TEXT NOT NULL,
+        subject TEXT
     )''')
+    # Databases created before reader identity was retained keep working.  Old rows
+    # receive a NULL subject; the first-visit queries fall back to the receipt name.
+    columns = {row[1] for row in db.execute('PRAGMA table_info(dispatch_receipt)')}
+    if 'subject' not in columns:
+        db.execute('ALTER TABLE dispatch_receipt ADD COLUMN subject TEXT')
+    db.execute('CREATE INDEX IF NOT EXISTS receipts_by_reader '
+               'ON dispatch_receipt(scope,epoch,subject,at,seq)')
     db.execute('''CREATE TABLE IF NOT EXISTS traffic_lease(
         subject TEXT NOT NULL, family TEXT NOT NULL, scope TEXT NOT NULL,
         started INTEGER NOT NULL, expiry INTEGER NOT NULL,
@@ -75,9 +83,10 @@ def run(db, data, policy):
             raise ServiceError(409, 'receipt_invalidated', 'Live decision changed since this receipt was issued')
         return {**output, 'reused': True}
     lease(db, request, output, active, policy)
-    db.execute('''INSERT INTO dispatch_receipt(receipt,scope,segment,epoch,at,item,request_hash,result)
-        VALUES(?,?,?,?,?,?,?,?)''', (receipt, request['scope'], policy.segment(request['input']), active['epoch'],
-                                    request['at'], output['selected'], signature, encode(output)))
+    db.execute('''INSERT INTO dispatch_receipt(receipt,scope,segment,epoch,at,item,request_hash,result,subject)
+        VALUES(?,?,?,?,?,?,?,?,?)''', (receipt, request['scope'], policy.segment(request['input']), active['epoch'],
+                                    request['at'], output['selected'], signature, encode(output),
+                                    request['input']['subject']))
     return {**output, 'reused': False}
 
 

@@ -8,6 +8,12 @@
 
 `stage-qr-prompts` 隔离脏候选，`activate-qr-experiment` 以期望代际发布，`bind-prompt-monitor` 注册事件源，`import-prompt-counters` 接收来源观测。`assign-stop-qr-prompt` 写入带输入来源和版本的线上回执。`diagnose-current-inputs` 使用同一请求上下文从 SQLite 中读取每个候选的观测，并根据原始计数生成异常原因、来源代际、序号和发生时间。促发退化的数据可通过 `inspect-frame` 核对。运营可以补发后续正确观测，再重新核对诊断和决策。`record-qr-visit` 与 `sample-outcomes` 供事件归因和样本读取。
 
+`read-feedback-summary` 和 `read-first-visits` 按读者去重报告首访人数与其中找到
+座位的人数：每位读者只看最早发出的那张牌（同秒以发出先后为准），扫不出码或走错
+站都算没找到。逐张回执的计数与停投判断不受影响。`submit-research-copy` 把圈定的
+读者分成三人组交出一份匿名副本，`read-research-copy` 可按交件号回读分组；详见
+[HTTP 接口](docs/API.md#首访人数与匿名副本)。
+
 输入时间由可信采集端按共同秒基准传入。诊断只核对本服务收到的版本及字段，记录中的时间未知和缺少来源会单独报告。
 
 ## 边界与退化

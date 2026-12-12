@@ -1,5 +1,5 @@
 """Wire the operator's actions to publication, input, and exposure transactions."""
-from . import dispatch, editions, events, live_sources, strategy
+from . import dispatch, editions, events, live_sources, research, strategy
 
 
 def configure(db):
@@ -7,6 +7,7 @@ def configure(db):
     live_sources.configure(db)
     dispatch.configure(db)
     events.configure(db)
+    research.configure(db)
 
 
 def publish(db, data):
@@ -63,10 +64,24 @@ ACTIONS = {
     'compare-receipt-inputs': dispatch.changes_since_receipt,
     'read-feedback-timeline': events.timeline,
     'read-feedback-summary': lambda db, data: events.summary(db, data, strategy),
+    'read-first-visits': lambda db, data: events.first_visit_summary(db, data, strategy),
     'unresolved-feedback': lambda db, data: events.unresolved(db, data, strategy),
     'sample-outcomes': lambda db, data: events.sample(db, data, strategy),
+    'submit-research-copy': lambda db, data: research.submit(db, data, strategy),
+    'read-research-copy': research.read,
 }
 if strategy.SHADOW:
     ACTIONS['mirror-search-query'] = lambda db, data: dispatch.mirror(db, data, strategy)
 
 REPLAY_ACTIONS = {strategy.ACTIONS[action] for action in ('stage', 'publish', 'bind', 'observe', 'feedback')}
+
+# Pure reads: they take a WAL snapshot and do not append a mutation audit row.
+# The demo's `sample-outcomes` step and the other older read actions keep
+# recording audit rows.
+READ_ACTIONS = {'read-feedback-summary', 'read-first-visits', 'read-research-copy'}
+
+
+def build(path):
+    """Application wired with this service's actions, retries and pure reads."""
+    from ..application import Application
+    return Application(path, configure, ACTIONS, REPLAY_ACTIONS, readers=READ_ACTIONS)
